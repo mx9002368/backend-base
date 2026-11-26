@@ -1,0 +1,18 @@
+# backend-server image：基於 backend-base，內含專案原始碼與 composer 依賴
+#
+# 建置（build context 為專案根目錄）：
+#   docker build -f /home/ubuntu/sre/backend/build-backend-Dockerfile \
+#     -t backend-server:1.0.0 /home/ubuntu/MountDir/backend
+
+FROM backend-base
+
+# --- composer ---
+RUN curl -sS https://getcomposer.org/installer \
+    | php -- --install-dir=/usr/local/bin --filename=composer --version=2.8.4
+
+# --- 專案原始碼 ---
+WORKDIR /home/gbt/backend
+COPY . /home/gbt/backend
+
+RUN composer install --no-dev --optimize-autoloader && \
+    chown -R 1000:1000 /home/gbt/backend

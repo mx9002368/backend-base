@@ -1,0 +1,67 @@
+# backend base image：PHP 8.3 + nginx + php-fpm + supervisor
+# build context 需含：nginx.conf、supervisord.conf
+
+FROM alpine:3.21
+
+# --- PHP 8.3 與 extension ---
+RUN apk add php83
+RUN apk add php83-mbstring php83-openssl php83-pdo php83-xml php83-tokenizer php83-ctype php83-curl php83-dom php83-fileinfo php83-iconv php83-intl php83-mysqlnd php83-pdo_mysql php83-mysqli php83-pdo_sqlite php83-posix php83-session php83-simplexml php83-soap php83-sqlite3 php83-xmlreader php83-xmlwriter php83-zlib php83-opcache php83-pcntl zlib zlib-dev php83-sockets php83-fpm php83-gd php83-bcmath
+RUN apk add php83-pecl-redis php83-phar php83-zip
+
+RUN echo http://dl-cdn.alpinelinux.org/alpine/edge/testing >> /etc/apk/repositories
+RUN apk update
+RUN apk add php83-pecl-mcrypt
+
+# 確保 unversioned 的 php / php-fpm 指令存在，
+# 讓 composer shebang 與 php artisan 找得到（若 alpine 已提供則覆寫為 php83）
+RUN ln -sf /usr/bin/php83 /usr/local/bin/php && \
+    ln -sf /usr/sbin/php-fpm83 /usr/local/bin/php-fpm
+
+# --- dev tools + nginx + supervisor ---
+RUN apk add --update bash nginx supervisor curl
+
+# --- timezone ---
+RUN apk add tzdata
+RUN cp /usr/share/zoneinfo/Asia/Taipei /etc/localtime
+RUN echo "Asia/Taipei" > /etc/timezone
+RUN apk del tzdata
+
+# --- php.ini / php-fpm 調校 ---
+RUN sed -i "s/serialize_precision = -1/serialize_precision = 17/g" /etc/php83/php.ini && \
+    sed -i "s/;date.timezone =/date.timezone = 'Asia\/Taipei'/g" /etc/php83/php.ini && \
+    sed -i 's/pm = dynamic/pm = static/g' /etc/php83/php-fpm.d/www.conf && \
+    sed -i 's/pm.max_children = 5/pm.max_children = 64/g' /etc/php83/php-fpm.d/www.conf && \
+    sed -i 's/;pm.max_requests = 500/pm.max_requests = 500/g' /etc/php83/php-fpm.d/www.conf && \
+    sed -i 's/;opcache.enable=1/opcache.enable=1/g' /etc/php83/php.ini && \
+    sed -i 's/;opcache.enable_cli=0/opcache.enable_cli=1/g' /etc/php83/php.ini && \
+    sed -i 's/;opcache.memory_consumption=128/opcache.memory_consumption=512/g' /etc/php83/php.ini && \
+    sed -i 's/;opcache.interned_strings_buffer=8/opcache.interned_strings_buffer=64/g' /etc/php83/php.ini && \
+    sed -i 's/;opcache.max_accelerated_files=10000/opcache.max_accelerated_files=32531/g' /etc/php83/php.ini && \
+    sed -i 's/;opcache.validate_timestamps=1/opcache.validate_timestamps=60/g' /etc/php83/php.ini && \
+    sed -i 's/;opcache.save_comments=1/opcache.save_comments=1/g' /etc/php83/php.ini && \
+    sed -i "s/display_startup_errors = Off/display_startup_errors = On/g" /etc/php83/php.ini && \
+    sed -i "s/error_reporting = E_ALL & E_DEPRECATED & E_STRICT/error_reporting = 0/g" /etc/php83/php.ini && \
+    sed -i 's/user = nobody/user = root/g' /etc/php83/php-fpm.d/www.conf && \
+    sed -i 's/group = nobody/group = root/g' /etc/php83/php-fpm.d/www.conf && \
+    sed -i 's/;listen.mode = 0660/listen.mode = 0666/g' /etc/php83/php-fpm.d/www.conf
+
+# --- composer ---
+#RUN curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer --version=2.2.21
+
+# --- proto ---
+RUN apk add python3 py3-pip
+RUN pip3 install --break-system-packages protobuf
+
+# --- php-fpm log 目錄 ---
+RUN mkdir -p /var/log/php83
+
+# --- nginx / supervisor 設定 ---
+COPY nginx.conf       /etc/nginx/nginx.conf
+COPY supervisord.conf /etc/supervisord.conf
+
+# --- workspace ---
+RUN mkdir -p /home/gbt
+WORKDIR /home/gbt
+
+EXPOSE 80
+CMD ["/usr/bin/supervisord", "-c", "/etc/supervisord.conf"]
