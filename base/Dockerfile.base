@@ -40,10 +40,12 @@ RUN sed -i "s/serialize_precision = -1/serialize_precision = 17/g" /etc/php83/ph
     sed -i 's/;opcache.validate_timestamps=1/opcache.validate_timestamps=60/g' /etc/php83/php.ini && \
     sed -i 's/;opcache.save_comments=1/opcache.save_comments=1/g' /etc/php83/php.ini && \
     sed -i "s/display_startup_errors = Off/display_startup_errors = On/g" /etc/php83/php.ini && \
-    sed -i "s/error_reporting = E_ALL & E_DEPRECATED & E_STRICT/error_reporting = 0/g" /etc/php83/php.ini && \
+    sed -i -E 's|^error_reporting[[:space:]]*=.*|error_reporting = E_ALL \& ~E_DEPRECATED \& ~E_STRICT|' /etc/php83/php.ini && \
     sed -i 's/user = nobody/user = root/g' /etc/php83/php-fpm.d/www.conf && \
     sed -i 's/group = nobody/group = root/g' /etc/php83/php-fpm.d/www.conf && \
-    sed -i 's/;listen.mode = 0660/listen.mode = 0666/g' /etc/php83/php-fpm.d/www.conf
+    sed -i 's/;listen.mode = 0660/listen.mode = 0666/g' /etc/php83/php-fpm.d/www.conf && \
+    sed -i 's/;catch_workers_output = yes/catch_workers_output = yes/g' /etc/php83/php-fpm.d/www.conf && \
+    sed -i -E 's|^;?[[:space:]]*error_log[[:space:]]*=.*|error_log = /proc/self/fd/2|' /etc/php83/php-fpm.conf
 
 # --- composer ---
 #RUN curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer --version=2.2.21
