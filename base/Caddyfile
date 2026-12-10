@@ -1,0 +1,40 @@
+# FrankenPHP / Caddy 設定，對應 base/nginx.conf
+
+{
+	# 信任上游 LB / Ingress 的 X-Forwarded-*（對應 nginx set_real_ip_from / real_ip_header）
+	servers {
+		trusted_proxies static 10.31.0.0/16 172.16.0.0/16 10.244.0.0/16
+	}
+
+	# PHP thread 調校（對應 php-fpm pm = static / pm.max_children = 64 / pm.max_requests = 500）
+	frankenphp {
+		num_threads 64
+		max_requests 500
+	}
+}
+
+:80 {
+	root * /home/gbt/backend/public
+
+	# 對應 nginx server_tokens off
+	header -Server
+
+	# 對應 nginx gzip_vary on
+	encode zstd gzip
+
+	# 對應 nginx client_max_body_size 1m
+	request_body {
+		max_size 1MB
+	}
+
+	# Caddy 預設不記 access log（原 nginx 為 access_log /dev/stdout）；需要時補 log { output stdout }
+
+	# 以 route 固定順序，確保 /healthz 不會被 php_server 攔截
+	route {
+		# 對應 nginx location = /healthz { return 204; }
+		respond /healthz 204
+
+		# 對應 nginx try_files $uri /index.php$is_args$args + fastcgi_pass 127.0.0.1:9000
+		php_server
+	}
+}

@@ -1,0 +1,67 @@
+# backend base image（FrankenPHP 版）：PHP 8.3 + Caddy（FrankenPHP 單一行程）
+# 與 Dockerfile.base 功能等價，改以 FrankenPHP 取代 nginx + php-fpm + supervisor
+# build context 需含：Caddyfile
+#
+# 建置：
+#   docker build -f base/Dockerfile.Caddy -t backend-base:frankenphp base
+
+FROM dunglas/frankenphp:1-php8.3-alpine
+
+# --- PHP 8.3 與 extension ---
+# 對應 Dockerfile.base 的 php83* / php83-pecl-* 清單
+# FrankenPHP 映像內建 install-php-extensions，會自動處理系統相依套件
+# （取代原本加入 edge/testing repo 安裝 php83-pecl-mcrypt 的做法）
+# 註：pdo_mysql / mysqli 預設即使用 mysqlnd；php-fpm 由 FrankenPHP 取代故不需安裝
+RUN install-php-extensions \
+        mbstring openssl pdo pdo_mysql mysqli pdo_sqlite sqlite3 \
+        xml dom simplexml xmlreader xmlwriter tokenizer ctype curl \
+        fileinfo iconv intl soap zlib opcache pcntl sockets session posix \
+        gd bcmath redis zip phar mcrypt
+
+# --- dev tools ---
+# 對應 apk add bash nginx supervisor curl；Caddy 已內建於 FrankenPHP，無需 nginx / supervisor
+RUN apk add --no-cache bash curl
+
+# --- timezone ---
+RUN apk add --no-cache tzdata && \
+    cp /usr/share/zoneinfo/Asia/Taipei /etc/localtime && \
+    echo "Asia/Taipei" > /etc/timezone && \
+    apk del tzdata
+
+# --- php.ini 調校 ---
+# 對應 Dockerfile.base 對 /etc/php83/php.ini 的 sed
+# FrankenPHP 映像預設沒有 php.ini，先套用 production 範本，再以 conf.d 覆寫
+RUN cp "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini" && \
+    { \
+        echo 'serialize_precision = 17'; \
+        echo 'date.timezone = Asia/Taipei'; \
+        echo 'max_execution_time = 2400'; \
+        echo 'opcache.enable = 1'; \
+        echo 'opcache.enable_cli = 1'; \
+        echo 'opcache.memory_consumption = 512'; \
+        echo 'opcache.interned_strings_buffer = 64'; \
+        echo 'opcache.max_accelerated_files = 32531'; \
+        echo 'opcache.validate_timestamps = 1'; \
+        echo 'opcache.revalidate_freq = 60'; \
+        echo 'opcache.save_comments = 1'; \
+    } > "$PHP_INI_DIR/conf.d/zz-backend-tune.ini"
+
+# --- composer ---
+# 衍生映像需要時可改用：RUN install-php-extensions @composer
+#RUN curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer --version=2.2.21
+
+# --- proto ---
+RUN apk add --no-cache python3 py3-pip && \
+    pip3 install --break-system-packages --no-cache-dir protobuf
+
+# --- Caddyfile（對應 nginx.conf；supervisord.conf 不再需要）---
+COPY Caddyfile /etc/frankenphp/Caddyfile
+
+# --- workspace ---
+RUN mkdir -p /home/gbt
+WORKDIR /home/gbt
+
+EXPOSE 80
+
+ENTRYPOINT ["/usr/local/bin/frankenphp"]
+CMD ["run", "--config", "/etc/frankenphp/Caddyfile", "--adapter", "caddyfile"]

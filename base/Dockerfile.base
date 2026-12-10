@@ -1,7 +1,7 @@
 # backend base image：PHP 8.3 + nginx + php-fpm + supervisor
 # build context 需含：nginx.conf、supervisord.conf
 
-FROM alpine:3.21
+FROM alpine:3.24
 
 # --- PHP 8.3 與 extension ---
 RUN apk add php83
