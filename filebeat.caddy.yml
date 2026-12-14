@@ -1,0 +1,72 @@
+# Filebeat：收集 Caddy（FrankenPHP）日誌並送往 ELK
+#
+# 用途：當成 sidecar 容器，與 app 容器共享同一個 caddy-logs volume（唯讀），
+#       讀取 /var/log/caddy/*.log（Caddy 輸出為 JSON）後送 Elasticsearch。
+#
+# 掛載（見 docker-compose.caddy.yml）：
+#   ./filebeat.caddy.yml       -> /usr/share/filebeat/filebeat.yml:ro
+#   caddy-logs volume          -> /var/log/caddy:ro
+
+filebeat.inputs:
+  # 存取日誌（Caddy access log，JSON）
+  - type: filestream
+    id: caddy-access
+    enabled: true
+    paths:
+      - /var/log/caddy/access.log
+    parsers:
+      - ndjson:
+          target: ""
+          add_error_key: true
+    fields:
+      log_type: caddy_access
+
+  # Caddy/FrankenPHP 執行日誌（含錯誤訊息，JSON）
+  - type: filestream
+    id: caddy-run
+    enabled: true
+    paths:
+      - /var/log/caddy/caddy.log
+    parsers:
+      - ndjson:
+          target: ""
+          add_error_key: true
+    fields:
+      log_type: caddy_run
+
+# 記錄檔位移狀態（需為可寫路徑；compose 中掛 data volume 或由容器內部保存）
+filebeat.registry.path: /usr/share/filebeat/data/registry
+
+processors:
+  - add_host_metadata: ~
+  - add_fields:
+      target: ""
+      fields:
+        service: backend
+        env: "${DEPLOY_ENV:prod}"
+
+# --- 輸出：Logstash（beats input，port 5044）---
+output.logstash:
+  hosts: ["${LOGSTASH_HOSTS:logstash:5044}"]
+  loadbalance: true
+  worker: 2
+  ssl: 
+    enabled: false
+
+# 若改為直連 Elasticsearch，改用：
+# output.elasticsearch:
+#   hosts: ["${ELASTIC_HOSTS:http://elasticsearch:9200}"]
+#   username: "${ELASTIC_USERNAME:}"
+#   password: "${ELASTIC_PASSWORD:}"
+#   index: "backend-%{[fields.log_type]:filebeat}-%{+yyyy.MM.dd}"
+
+# 索引範本改由 Logstash 的 elasticsearch output 負責；
+# 若切回直連 ES 再開啟下列設定：
+# setup.template.name: "backend"
+# setup.template.pattern: "backend-*"
+# setup.ilm.enabled: false
+setup.dashboards.enabled: false
+
+# 日誌輸出（走 stderr，交由 docker / 收集器）
+logging.level: info
+logging.to_stderr: true

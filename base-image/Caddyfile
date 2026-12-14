@@ -1,0 +1,51 @@
+{
+	log {
+		output file /var/log/caddy/caddy.log
+	}
+
+	servers {
+		trusted_proxies static {$TRUSTED_PROXIES:127.0.0.1/32}
+	}
+
+	frankenphp {
+		num_threads 64
+		max_requests 500
+	}
+}
+
+:80 {
+	root * {$SERVER_ROOT:/app/public}
+
+	header -Server
+	encode zstd gzip
+
+	# 存取日誌（JSON，供 Filebeat 解析後送 ELK；Caddy 內建輪替：預設 100MiB × 10 份）
+	log {
+		output file /var/log/caddy/access.log
+		format json
+	}
+
+	# 健康檢查不寫日誌（對應舊 nginx 的 access_log off）
+	log_skip /healthz
+
+	request_body {
+		max_size 1MB
+	}
+
+	route {
+		respond /healthz 204
+
+		@otherPhp {
+			path *.php
+			not path /index.php
+		}
+		file_server @otherPhp
+
+		php_server {
+			env HTTPS on
+			env SERVER_PORT 443
+			env HTTP_X_FORWARDED_PROTO https
+			env HTTP_X_FORWARDED_PORT 443
+		}
+	}
+}

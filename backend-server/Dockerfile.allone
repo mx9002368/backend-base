@@ -1,0 +1,10 @@
+FROM base-php-nginx
+
+RUN curl -sS https://getcomposer.org/installer \
+    | php -- --install-dir=/usr/local/bin --filename=composer --version=2.8.4
+
+WORKDIR /app
+COPY . /app
+
+RUN composer install --no-dev --optimize-autoloader && \
+    chown -R 1000:1000 /app

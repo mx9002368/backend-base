@@ -1,0 +1,100 @@
+# Filebeat：收集 PHP-FPM + Nginx 版本日誌並送往 ELK
+#
+# 用途：當成 sidecar 容器，唯讀掛載 app 的日誌 volume，讀檔後送 Elasticsearch。
+#       nginx access log 為自訂 main 格式（純文字），以 grok 解析成結構化欄位。
+#
+# 掛載（見 docker-compose.nginx.yml）：
+#   ./filebeat.nginx.yml       -> /usr/share/filebeat/filebeat.yml:ro
+#   nginx-logs volume          -> /var/log/nginx:ro
+#   php-logs volume            -> /var/log/php83:ro
+
+filebeat.inputs:
+  # nginx 存取日誌
+  - type: filestream
+    id: nginx-access
+    enabled: true
+    paths:
+      - /var/log/nginx/access.log
+    fields:
+      log_type: nginx_access
+
+  # nginx 錯誤日誌
+  - type: filestream
+    id: nginx-error
+    enabled: true
+    paths:
+      - /var/log/nginx/error.log
+    fields:
+      log_type: nginx_error
+
+  # php-fpm 錯誤日誌（多行：將不以 [ 開頭的行併入上一行，保留 stack trace）
+  - type: filestream
+    id: php-fpm-error
+    enabled: true
+    paths:
+      - /var/log/php83/error.log
+    parsers:
+      - multiline:
+          type: pattern
+          pattern: '^\['
+          negate: true
+          match: after
+    fields:
+      log_type: php_fpm_error
+
+filebeat.registry.path: /usr/share/filebeat/data/registry
+
+processors:
+  - add_host_metadata: ~
+  - add_fields:
+      target: ""
+      fields:
+        service: backend
+        env: "${DEPLOY_ENV:prod}"
+
+  # nginx access log 解析（對應 nginx.conf 的 log_format main）
+  # '$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent
+  #  "$http_referer" "$http_user_agent" "$http_x_forwarded_for" "$host" - $request_time'
+  - grok:
+      field: message
+      patterns:
+        - '%{IPORHOST:client_ip} - %{DATA:remote_user} \[%{HTTPDATE:nginx.timestamp}\] "%{WORD:http_method} %{DATA:url} HTTP/%{NUMBER:http_version}" %{NUMBER:http_status:int} %{NUMBER:body_bytes_sent:int} "%{DATA:http_referrer}" "%{DATA:http_user_agent}" "%{DATA:http_x_forwarded_for}" "%{DATA:host}" - %{NUMBER:request_time:float}'
+      ignore_failure: true
+    when:
+      equals:
+        fields.log_type: nginx_access
+
+  # 用 nginx 時戳覆寫 @timestamp（格式：14/Dec/2026:10:00:00 +0800）
+  - date:
+      field: nginx.timestamp
+      target_field: "@timestamp"
+      formats: ["02/Jan/2006:15:04:05 -0700"]
+    when:
+      equals:
+        fields.log_type: nginx_access
+
+# --- 輸出：Logstash（beats input，port 5044）---
+output.logstash:
+  hosts: ["${LOGSTASH_HOSTS:logstash:5044}"]
+  loadbalance: true
+  worker: 2
+  ssl: 
+    enabled: false
+
+# 若改為直連 Elasticsearch，改用：
+# output.elasticsearch:
+#   hosts: ["${ELASTIC_HOSTS:http://elasticsearch:9200}"]
+#   username: "${ELASTIC_USERNAME:}"
+#   password: "${ELASTIC_PASSWORD:}"
+#   index: "backend-%{[fields.log_type]:filebeat}-%{+yyyy.MM.dd}"
+
+# 索引範本改由 Logstash 的 elasticsearch output 負責；
+# 若切回直連 ES 再開啟下列設定：
+# setup.template.name: "backend"
+# setup.template.pattern: "backend-*"
+# setup.ilm.enabled: false
+setup.dashboards.enabled: false
+
+# 日誌輸出（走 stderr，交由 docker / 收集器）
+logging.level: info
+logging.to_stderr: true
